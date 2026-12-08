@@ -8,6 +8,8 @@ struct GlyphCanvasView: View {
     var baseline: Int? = nil
     var pixelSize: CGFloat = 22
     var brushSize: Int = 1
+    var isDitheringEnabled: Bool = false
+    var isDitheringInverted: Bool = false
     var preview : Bool = false
     var alignLeft: Bool = false
     var onSet: (_ row: Int, _ column: Int, _ newValue: Bool) -> Void
@@ -130,7 +132,21 @@ struct GlyphCanvasView: View {
                         let overlayRect = CGRect(x: x, y: y, width: wRect, height: hRect)
                         let overlayPath = Path(roundedRect: overlayRect, cornerRadius: 0)
                         context.stroke(overlayPath, with: .color(Color.accentColor), lineWidth: 1)
-                        context.fill(overlayPath, with: .color(Color.accentColor.opacity(0.75)))
+                        if isDitheringEnabled {
+                            for row in rr0...rr1 {
+                                for column in cc0...cc1 where brushAllowsPixel(row: row, column: column) {
+                                    let pixelRect = CGRect(
+                                        x: origin.x + CGFloat(column) * (cell + spacing),
+                                        y: origin.y + CGFloat(row) * (cell + spacing),
+                                        width: cell,
+                                        height: cell
+                                    )
+                                    context.fill(Path(pixelRect), with: .color(Color.accentColor.opacity(0.75)))
+                                }
+                            }
+                        } else {
+                            context.fill(overlayPath, with: .color(Color.accentColor.opacity(0.75)))
+                        }
                     }
                 }
             }
@@ -231,7 +247,9 @@ struct GlyphCanvasView: View {
                         if rr0 <= rr1 && cc0 <= cc1 {
                             for rr in rr0...rr1 {
                                 for cc in cc0...cc1 {
-                                    setPixel(row: rr, column: cc, to: newValue)
+                                    if brushAllowsPixel(row: rr, column: cc) {
+                                        setPixel(row: rr, column: cc, to: newValue)
+                                    }
                                 }
                             }
                         }
@@ -247,6 +265,11 @@ struct GlyphCanvasView: View {
                     }
             )
         }
+    }
+
+    private func brushAllowsPixel(row: Int, column: Int) -> Bool {
+        // Anchor the pattern to the canvas so overlapping strokes preserve the checkerboard.
+        !isDitheringEnabled || (row + column) % 2 == (isDitheringInverted ? 1 : 0)
     }
 
     private func setPixel(row: Int, column: Int, to newValue: Bool) {

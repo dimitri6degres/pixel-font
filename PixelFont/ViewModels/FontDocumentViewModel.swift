@@ -510,14 +510,26 @@ final class FontDocumentViewModel: ObservableObject {
     ///   - threshold: 0...1 threshold to decide black/white from grayscale.
     ///   - margin: fraction (0...0.45) margin to apply around the glyph area
     ///   - undoManager: optional UndoManager
+    func imageMatchesCanvas(_ image: NSImage) -> Bool {
+        guard let bitmap = image.representations.compactMap({ $0 as? NSBitmapImageRep }).first else { return false }
+        return bitmap.pixelsWide == document.glyphWidth && bitmap.pixelsHigh == document.glyphHeight
+    }
+
     func importImageToSelectedGlyph(platformImage image: Any, threshold: CGFloat? = nil, margin: CGFloat? = nil, undoManager: UndoManager?) {
         let effectiveThreshold = threshold ?? CGFloat(importThreshold)
         let effectiveMargin = margin ?? CGFloat(importMargin)
         guard let nsImage = image as? NSImage else { return }
-        guard let bitmap = nsImage.toBitmapRep() else { return }
+        let matchesCanvas = imageMatchesCanvas(nsImage)
+        // Use source pixels directly when dimensions match, regardless of DPI or saved margins.
+        let sourceBitmap = matchesCanvas
+            ? nsImage.representations.compactMap({ $0 as? NSBitmapImageRep }).first
+            : nsImage.toBitmapRep()
+        guard let bitmap = sourceBitmap else { return }
         let width = document.glyphWidth
         let height = document.glyphHeight
-        let resized = bitmap.resizedAspectFit(to: NSSize(width: width, height: height), background: NSColor.white, margin: effectiveMargin)
+        let resized = matchesCanvas
+            ? bitmap
+            : bitmap.resizedAspectFit(to: NSSize(width: width, height: height), background: NSColor.white, margin: effectiveMargin)
         
         
         var newPixels = Array(repeating: Array(repeating: false, count: width), count: height)
@@ -1167,13 +1179,15 @@ private extension NSBitmapImageRep {
 
     func grayscaleAt(x: Int, y: Int) -> CGFloat {
         guard x >= 0, y >= 0, x < pixelsWide, y < pixelsHigh else { return 1.0 }
-        let color = colorAt(x: x, y: y) ?? .white
+        let color = colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) ?? .white
         // Convert to luminance
         let r = CGFloat(color.redComponent)
         let g = CGFloat(color.greenComponent)
         let b = CGFloat(color.blueComponent)
         // Rec. 709 luma
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        // Composite transparency over white, including directly imported source pixels.
+        return luminance * color.alphaComponent + (1 - color.alphaComponent)
     }
 }
 

@@ -8,6 +8,8 @@ struct ContentView: View {
     @State private var newGlyphCharacter: String = ""
     @Environment(\.undoManager) private var undoManager
     
+    @State private var isDitheringEnabled = false
+    @State private var isDitheringInverted = false
     @State private var showExport = false
     @State private var showImport = false
     @State private var pendingImportImage: NSImage? = nil
@@ -305,6 +307,8 @@ struct ContentView: View {
                     baseline: showBaseline ? document.document.baseline : nil,
                     pixelSize: (30.0 / (  max( CGFloat(document.selectedGlyph?.height ?? 20), CGFloat(document.selectedGlyph?.width ?? 20) ))) * 22,
                     brushSize: brushSize,
+                    isDitheringEnabled: isDitheringEnabled,
+                    isDitheringInverted: isDitheringInverted,
                     onSet: { r, c, v in document.setPixel(row: r, column: c, to: v, undoManager: undoManager) },
                     beginStroke: { undoManager?.beginUndoGrouping() },
                     endStroke: { undoManager?.endUndoGrouping() }
@@ -369,8 +373,9 @@ struct ContentView: View {
                                 set: { document.setSelectedGlyphEffectiveWidth($0, undoManager: undoManager) }
                             ),
                             in: 1...100
-                        ) { EmptyView() }
-                            .rotationEffect(Angle(degrees: 90))
+                        ) { Text("Effective width") }
+                        .labelsHidden()
+                        .fixedSize()
                         
                     }
                     .help("Largeur du glyphe sélectionné par rapport à la largeur standard")
@@ -384,23 +389,27 @@ struct ContentView: View {
                         
                         Image(systemName: "arrow.up.and.line.horizontal.and.arrow.down")
                         
-                        Toggle("", isOn: $showBaseline)
+                        Toggle("Show baseline", isOn: $showBaseline)
+                            .labelsHidden()
                             .toggleStyle(.switch)
+                            .fixedSize()
                             .help("Show/Hide the baseline")
                         
                         Stepper(
                             value: Binding(
-                                get: { document.document.baseline },
+                                // Canvas Y increases downward, so increasing the stepper moves upward.
+                                get: { -document.document.baseline },
                                 set: { newVal in
-                                    let clamped = max(0, min(document.document.glyphHeight, newVal))
+                                    let clamped = max(0, min(document.document.glyphHeight, -newVal))
                                     document.document.baseline = clamped
                                     document.objectWillChange.send()
                                 }
                             ),
-                            in: 0...(document.document.glyphHeight > 0 ? document.document.glyphHeight : 0)
+                            in: (-max(0, document.document.glyphHeight))...0
                         )
-                        { EmptyView() }
-                            .rotationEffect(Angle(degrees: 180))
+                        { Text("Baseline") }
+                        .labelsHidden()
+                        .fixedSize()
                         
                         
                         
@@ -425,6 +434,23 @@ struct ContentView: View {
                         
                     }
                     .help("Brush size in pixels (odd values recommended: 1, 3, 5…)")
+
+                    VStack(spacing: 4) {
+                        Toggle(isOn: $isDitheringEnabled) {
+                            Image(systemName: "checkerboard.rectangle")
+                        }
+                        .toggleStyle(.button)
+                        .accessibilityLabel("Dither brush")
+                        .help("Paint every other pixel in a checkerboard pattern")
+
+                        Toggle(isOn: $isDitheringInverted) {
+                            Image(systemName: "arrow.left.arrow.right")
+                        }
+                        .toggleStyle(.button)
+                        .disabled(!isDitheringEnabled)
+                        .accessibilityLabel("Invert dither pattern")
+                        .help("Shift the dither pattern by one pixel")
+                    }
                     
                     Divider()
                         .frame(height: 38)
@@ -896,6 +922,8 @@ struct TextGlyphPreview: View {
 }
 
 private struct ImageImportPickerSheet: View {
+    @EnvironmentObject private var document: FontDocumentViewModel
+    @Environment(\.undoManager) private var undoManager
     @Binding var showImport: Bool
     @Binding var pendingImportImage: NSImage?
     @Binding var showImportEditor: Bool
@@ -907,8 +935,13 @@ private struct ImageImportPickerSheet: View {
                 panel.allowsMultipleSelection = false
                 panel.begin { resp in
                     if resp == .OK, let url = panel.url, let img = NSImage(contentsOf: url) {
-                        pendingImportImage = img
-                        showImportEditor = true
+                        if document.imageMatchesCanvas(img) {
+                            document.importImageToSelectedGlyph(platformImage: img, undoManager: undoManager)
+                            pendingImportImage = nil
+                        } else {
+                            pendingImportImage = img
+                            showImportEditor = true
+                        }
                         showImport = false
                     }
                 }
